@@ -97,19 +97,6 @@ class EntradaModelTests(TestCase):
         self.assertIsNone(detalle.camara)
         self.assertIsNone(detalle.costo_por_kilo)
 
-    def test_lote_proveedor_vacio_es_rechazado_por_la_base_de_datos(self):
-        entrada = Entrada.objects.create(fecha="2026-01-02")
-
-        with self.assertRaises(IntegrityError):
-            EntradaDetalle.objects.create(
-                entrada=entrada,
-                producto=self.producto,
-                lote_proveedor="",
-                cajas=10,
-                peso_por_caja=Decimal("10.00"),
-                total_kilos=Decimal("100.00"),
-            )
-
 
 class CorregirPesoPorCajaMigracionTests(TestCase):
     """La 0018 rellena los peso_por_caja que la 0017 dejó en 0."""

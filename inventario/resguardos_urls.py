@@ -5,6 +5,7 @@ from .resguardos_views import (
     EntregasCapturadasView,
     LigarEntregasView,
     LotesParaRetiroView,
+    ResguardosArchivoView,
     ResguardosView,
     ResumenResguardosView,
     RetiroDetalleView,
@@ -13,6 +14,8 @@ from .resguardos_views import (
 
 urlpatterns = [
     path('', ResguardosView.as_view()),
+    path('excel/', ResguardosArchivoView.as_view(), {'formato': 'excel'}),
+    path('pdf/', ResguardosArchivoView.as_view(), {'formato': 'pdf'}),
     path('clientes/', ClientesConResguardoView.as_view()),
     path('resumen/', ResumenResguardosView.as_view()),
     path('resumen/excel/', ResumenResguardosView.as_view(), {'formato': 'excel'}),

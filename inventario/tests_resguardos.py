@@ -321,3 +321,48 @@ class ResguardoTests(APITestCase):
         hoja = load_workbook(BytesIO(self.client.get(f"{URL}resumen/excel/").content))["RESUMEN RESG."]
         celda = hoja["C5"]
         self.assertEqual((celda.value.upper(), celda.data_type), ('=HYPERLINK("HTTP://X")', "s"))
+
+
+class CorreccionRetiroTests(ResguardoTests):
+    """Corregir (editar) un retiro sin cancelarlo, y el control por nota en Excel/PDF."""
+
+    def test_corregir_retiro_cambia_lote_y_kilos_y_conserva_folio(self):
+        venta = self._vender()
+        retiro = self._retirar(venta, kilos="200", cajas=10).data
+        respuesta = self.client.put(f"{URL}retiros/{retiro['id']}/", {
+            "venta": venta.id, "fecha": "2026-10-16", "folio_de_salida": "si6002", "notas": "1585/24B",
+            "detalles": [{"retiro_de": venta.detalles.get().id, "entrada_detalle": self.lote_a.id,
+                          "cajas": 15, "total_kilos": "300"}],
+        }, format="json")
+        self.assertEqual(respuesta.status_code, 200, respuesta.data)
+        self.assertEqual((respuesta.data["folio_retiro"], respuesta.data["folio_de_salida"]), ("RES-0001", "SI6002"))
+        self.lote_a.refresh_from_db()
+        self.lote_b.refresh_from_db()
+        # Lo del lote B regresa; ahora sale del A.
+        self.assertEqual((self.lote_a.kilos_disponibles, self.lote_b.kilos_disponibles), (Decimal("1700"), Decimal("1000")))
+        self.assertEqual(self._pendiente(venta), Decimal("700"))
+        self.assertTrue(Notificacion.objects.filter(evento="resguardo_retiro_editado").exists())
+
+    def test_corregir_puede_usar_todo_lo_que_el_retiro_tenia_y_si_falla_no_cambia_nada(self):
+        venta = self._vender(kilos="1000", cajas=50)
+        retiro = self._retirar(venta, kilos="1000", cajas=50, lote=self.lote_a).data
+        linea = venta.detalles.get()
+        cuerpo = {"venta": venta.id, "fecha": "2026-10-15", "folio_de_salida": "SI6001", "notas": "1584/24B",
+                  "detalles": [{"retiro_de": linea.id, "entrada_detalle": self.lote_a.id, "cajas": 50, "total_kilos": "1000"}]}
+        self.assertEqual(self.client.put(f"{URL}retiros/{retiro['id']}/", cuerpo, format="json").status_code, 200)
+        cuerpo["detalles"][0]["total_kilos"] = "1200"
+        self.assertEqual(self.client.put(f"{URL}retiros/{retiro['id']}/", cuerpo, format="json").status_code, 400)
+        self.assertEqual(self._pendiente(venta), Decimal("0"))
+        self.assertEqual(Salida.objects.get(pk=retiro["id"]).detalles.count(), 1)
+
+    def test_control_por_nota_en_excel_y_pdf(self):
+        venta = self._vender()
+        self._retirar(venta)
+        excel = self.client.get(f"{URL}excel/", {"estado": "todos"})
+        self.assertEqual(excel.status_code, 200)
+        hoja = load_workbook(BytesIO(excel.content)).active
+        valores = [c for fila in hoja.iter_rows(values_only=True) for c in fila]
+        self.assertIn("1559/24B", valores)
+        self.assertIn("RES-0001", valores)
+        pdf = self.client.get(f"{URL}pdf/", {"estado": "todos", "cliente": self.cliente.id})
+        self.assertEqual((pdf.status_code, pdf["Content-Type"]), (200, "application/pdf"))

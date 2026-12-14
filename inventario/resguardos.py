@@ -127,6 +127,7 @@ def serializar_retiro(retiro):
         'lineas': [
             {
                 'retiro_de': l.retiro_de_id,
+                'entrada_detalle': l.entrada_detalle_id,
                 'producto': f'{l.producto.talla} {l.producto.tipo}'.strip(),
                 'lote_proveedor': l.entrada_detalle.lote_proveedor,
                 'proveedor': l.entrada_detalle.proveedor_origen.nombre if l.entrada_detalle.proveedor_origen_id else '—',
@@ -192,20 +193,30 @@ def area_de(usuario):
     return AREA_INVENTARIO
 
 
-def _avisar(retiro, venta, usuario, cancelado=False):
+def _avisar(retiro, venta, usuario, cancelado=False, editado=False):
     origen = area_de(usuario)
     destino = AREA_INVENTARIO if origen == AREA_CARTERA else AREA_CARTERA
     ruta = '/cartera/resguardos' if destino == AREA_CARTERA else '/inventario/resguardos'
     kilos = sum((l.total_kilos for l in retiro.detalles.all()), CERO)
-    accion = 'Se canceló el retiro' if cancelado else 'Retiro de resguardo'
+    if cancelado:
+        accion, evento = 'Se canceló el retiro', 'resguardo_retiro_cancelado'
+    elif editado:
+        accion, evento = 'Se corrigió el retiro', 'resguardo_retiro_editado'
+    else:
+        accion, evento = 'Retiro de resguardo', 'resguardo_retiro'
     notificar(
-        origen, destino, 'resguardo_retiro_cancelado' if cancelado else 'resguardo_retiro',
+        origen, destino, evento,
         f'{accion} {retiro.folio_retiro} · {venta.cliente.nombre}',
         f'Venta {venta.folio_de_salida or "sin salida"} (nota {venta.notas}) · {kilos.normalize():f} kg · '
         f'salida de cámara {retiro.folio_de_salida}, nota {retiro.notas}.',
         f'{ruta}?busqueda={venta.clave_busqueda}',
         usuario,
     )
+
+
+def venta_de(retiro):
+    """La venta en resguardo de la que es el retiro (todas sus líneas son de ella)."""
+    return retiro.detalles.select_related('retiro_de__salida__cliente').first().retiro_de.salida
 
 
 @transaction.atomic
@@ -216,15 +227,42 @@ def registrar_retiro(datos, usuario):
         folio_de_salida=datos['folio_de_salida'], cliente=venta.cliente, fecha=datos['fecha'],
         notas=datos['notas'], folio_retiro=siguiente_folio(), creado_por=usuario,
     )
-    for item in datos['detalles']:
+    _crear_lineas(retiro, datos['detalles'])
+    _avisar(retiro, venta, usuario)
+    return retiro
+
+
+def quitar_lineas(retiro):
+    """
+    Borra las líneas de un retiro para volver a validarlo como si no existiera
+    (lo que tomaba regresa al resguardo y al lote). Llamar dentro de una
+    transacción que se revierte si la versión corregida no es válida.
+    """
+    retiro.detalles.all().delete()
+
+
+@transaction.atomic
+def editar_retiro(retiro, datos, usuario):
+    """
+    Corrige un retiro registrado (fecha, folio, nota, productos, lotes,
+    cajas y kilos) sin borrarlo: conserva su folio RES. `datos` ya validados por
+    RetiroResguardoSerializer con las líneas del retiro ya quitadas.
+    """
+    retiro.fecha, retiro.folio_de_salida, retiro.notas = datos['fecha'], datos['folio_de_salida'], datos['notas']
+    retiro.save(update_fields=['fecha', 'folio_de_salida', 'notas'])
+    _crear_lineas(retiro, datos['detalles'])
+    _avisar(retiro, datos['venta'], usuario, editado=True)
+    return retiro
+
+
+def _crear_lineas(retiro, detalles):
+    for item in detalles:
         lote = item['entrada_detalle']
         SalidaDetalle.objects.create(
             salida=retiro, producto=lote.producto, entrada_detalle=lote, camara=lote.camara,
             cajas=item['cajas'], total_kilos=item['total_kilos'],
             factura_proveedor=lote.documento_origen['factura'], retiro_de=item['retiro_de'],
         )
-    _avisar(retiro, venta, usuario)
-    return retiro
 
 
 def entregas_capturadas(venta, folio):
@@ -284,7 +322,7 @@ def cancelar_retiro(retiro, usuario):
     Un retiro registrado se borra (su producto vuelve al lote). Uno ligado
     regresa sus líneas a la salida normal de su folio: el producto sí salió.
     """
-    venta = retiro.detalles.select_related('retiro_de__salida__cliente').first().retiro_de.salida
+    venta = venta_de(retiro)
     _avisar(retiro, venta, usuario, cancelado=True)
     if retiro.entrega_ligada:
         salida = Salida.objects.filter(

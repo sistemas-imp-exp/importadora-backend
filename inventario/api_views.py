@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Prefetch, Q
 from django.http import HttpResponse
-from rest_framework import mixins, status, viewsets
+from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
@@ -14,7 +14,7 @@ from .paginacion import PaginacionInventario
 from .exportar_tablas import libro_entradas, libro_salidas
 
 from .auditoria import (
-    EdicionInvalida, editar_recibos, entrada_tiene_salidas, facturas_de, proveedores_de, registrar_eliminacion,
+    EdicionInvalida, editar_datos_lote, editar_recibos, entrada_tiene_salidas, facturas_de, proveedores_de, registrar_eliminacion,
 )
 from .models import (
     Camara,
@@ -44,6 +44,9 @@ from .api_serializers import (
     ProveedorSerializer,
     SalidaDetalleSerializer,
     SalidaSerializer,
+    folio_interno_traslado,
+    folio_visible_traslado,
+    validar_folio_traslado,
 )
 
 
@@ -160,6 +163,23 @@ class EntradaViewSet(viewsets.ModelViewSet):
             return Response({'detail': 'Indica el recibo de al menos una línea.'}, status=status.HTTP_400_BAD_REQUEST)
         try:
             editar_recibos(entrada, recibos, request.user)
+        except (EdicionInvalida, ValueError) as e:
+            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(self.get_serializer(self.get_object()).data)
+
+    @action(detail=True, methods=['patch'], url_path='datos-lote')
+    def datos_lote(self, request, pk=None):
+        """
+        Lote del proveedor y caducidad por línea, también en entradas con
+        salidas (no siempre se tienen al capturar la compra).
+        Cuerpo: {"lineas": [{"id": 12, "lote_proveedor": "L-1", "fecha_caducidad": "2027-01-31"}]}.
+        """
+        entrada = self.get_object()
+        lineas = request.data.get('lineas')
+        if not isinstance(lineas, list) or not lineas:
+            return Response({'detail': 'Indica al menos una línea.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            editar_datos_lote(entrada, lineas, request.user)
         except (EdicionInvalida, ValueError) as e:
             return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(self.get_serializer(self.get_object()).data)
@@ -415,6 +435,26 @@ class MovimientoCamaraViewSet(
             editar_recibos(destino.entrada, {destino.id: request.data.get('recibo') or ''}, request.user)
         except EdicionInvalida as e:
             return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(self.get_serializer(self.get_object()).data)
+
+    @action(detail=True, methods=['patch'])
+    def folio(self, request, pk=None):
+        """
+        Número de salida del traslado: {"folio": "SI9750"}. Vacío lo quita
+        (vuelve al folio interno). Único entre las salidas normales.
+        """
+        movimiento = self.get_object()
+        if 'folio' not in request.data:
+            return Response({'folio': 'Indica el folio de salida.'}, status=status.HTTP_400_BAD_REQUEST)
+        salida = movimiento.salida_detalle.salida
+        folio = (request.data.get('folio') or '').strip().upper()
+        try:
+            validar_folio_traslado(folio, excluir_salida_id=salida.id)
+        except serializers.ValidationError as e:
+            return Response({'folio': e.detail}, status=status.HTTP_400_BAD_REQUEST)
+        if folio != folio_visible_traslado(salida.folio_de_salida):
+            salida.folio_de_salida = folio or folio_interno_traslado()
+            salida.save(update_fields=['folio_de_salida'])
         return Response(self.get_serializer(self.get_object()).data)
 
     def create(self, request, *args, **kwargs):

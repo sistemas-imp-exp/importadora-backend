@@ -133,7 +133,9 @@ def obtener_lotes_filtrados(params, ids_extra=None):
             | Q(lote_general__codigo__icontains=busqueda)
         )
 
-    return lotes.order_by('producto__tipo', 'producto__talla', 'camara__nombre')
+    # Lo más reciente capturado primero (decisión del área, dic-2026): la
+    # entrada más nueva arriba y sus líneas en el orden en que se capturaron.
+    return lotes.order_by('-entrada_id', 'id')
 
 
 def describir_filtros(params):

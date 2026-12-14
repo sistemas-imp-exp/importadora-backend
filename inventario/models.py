@@ -272,7 +272,9 @@ class EntradaDetalle(models.Model):
         null=True,
         blank=True,
     )
-    lote_proveedor = models.CharField(max_length=50)
+    # Opcional: a veces no se tiene al capturar la compra y se pone después
+    # (Entradas → Recibo, lote y caducidad), aunque la entrada ya tenga salidas.
+    lote_proveedor = models.CharField(max_length=50, blank=True)
     # Documentos del proveedor de esta línea (vacíos en las líneas de llegada de
     # un traslado: se leen del lote raíz, ver documento_origen).
     factura = models.CharField(max_length=50, blank=True)
@@ -314,12 +316,6 @@ class EntradaDetalle(models.Model):
         indexes = [
             # Las alertas filtran por ventana de caducidad sobre toda la tabla.
             models.Index(fields=['fecha_caducidad'], name='entdet_caducidad_idx'),
-        ]
-        constraints = [
-            models.CheckConstraint(
-                condition=~models.Q(lote_proveedor=''),
-                name='entradadetalle_lote_proveedor_no_vacio',
-            ),
         ]
 
     def __str__(self):
