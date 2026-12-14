@@ -80,6 +80,7 @@ ETIQUETAS_BITACORA = {
 MOTIVO_INVENTARIO = 'Edición desde el módulo de Inventario'
 MOTIVO_ELIMINACION = 'Eliminación desde el módulo de Inventario'
 MOTIVO_RECIBO = 'Recibo de ingreso capturado después de la entrada'
+MOTIVO_DATOS_LOTE = 'Lote o caducidad capturados después de la entrada'
 
 
 def proveedores_de(entrada: Entrada) -> str:
@@ -394,4 +395,45 @@ def editar_recibos(entrada: Entrada, recibos: dict, usuario) -> list:
     # Un recibo que ya no agrupa ninguna línea se borra para liberar su código.
     LoteGeneral.objects.filter(id__in=anteriores, entradas_detalle__isnull=True).delete()
     EdicionEntrada.objects.bulk_create(registros)
+    return registros
+
+
+def _llegadas_por_traslado(detalle_ids):
+    """Líneas de llegada de los traslados de esos lotes, y de sus traslados, etc."""
+    resultado, pendientes = [], list(detalle_ids)
+    while pendientes:
+        llegadas = list(
+            EntradaDetalle.objects
+            .filter(movimiento_camara_como_destino__entrada_detalle_origen_id__in=pendientes)
+            .values_list('id', flat=True)
+        )
+        resultado += llegadas
+        pendientes = llegadas
+    return resultado
+
+
+@transaction.atomic
+def editar_datos_lote(entrada: Entrada, lineas: list, usuario) -> list:
+    """
+    Lote del proveedor y caducidad por línea, también en entradas con salidas:
+    a veces no se tienen al capturar la compra. Son datos del producto físico,
+    no tocan cajas, kilos ni costo. Los lotes trasladados a otra cámara los
+    copian al moverse, así que el cambio se les pasa también.
+
+    `lineas`: [{"id": 12, "lote_proveedor": "L-1", "fecha_caducidad": "2027-01-31"}].
+    Deja bitácora en Auditoría de entradas.
+    """
+    campos = {'lote_proveedor', 'fecha_caducidad'}
+    for item in lineas:
+        sobrantes = set(item) - campos - {'id'}
+        if sobrantes:
+            raise EdicionInvalida(f"Por esta vía solo se corrigen lote y caducidad, no {', '.join(sorted(sobrantes))}.")
+    registros = aplicar_edicion(entrada, {'motivo': MOTIVO_DATOS_LOTE, 'lineas': lineas}, usuario)
+
+    for detalle in entrada.detalles.filter(id__in={r.entrada_detalle_id for r in registros}):
+        llegadas = _llegadas_por_traslado([detalle.id])
+        if llegadas:
+            EntradaDetalle.objects.filter(id__in=llegadas).update(
+                lote_proveedor=detalle.lote_proveedor, fecha_caducidad=detalle.fecha_caducidad,
+            )
     return registros

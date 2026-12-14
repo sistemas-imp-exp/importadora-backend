@@ -5,6 +5,7 @@ API de Resguardos (/api/resguardos/): la usan Inventario y Cartera por igual
 from collections import defaultdict
 from decimal import Decimal
 
+from django.db import transaction
 from django.db.models import F, Sum
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
@@ -19,9 +20,9 @@ from .existencias_views import _serializar as serializar_lote
 from .models import Cliente, EntradaDetalle, Salida, SalidaDetalle
 from .paginacion import PaginacionInventario
 from .reportes import obtener_lotes_filtrados
-from . import resguardos_resumen
+from . import resguardos_reporte, resguardos_resumen
 from .resguardos import (
-    _kg, cancelar_retiro, entregas_capturadas, ligar_entregas, lineas_con_retirado, registrar_retiro, resguardos,
+    _kg, cancelar_retiro, editar_retiro, entregas_capturadas, quitar_lineas, venta_de, ligar_entregas, lineas_con_retirado, registrar_retiro, resguardos,
     retiros_de, serializar_resguardo, serializar_retiro,
 )
 
@@ -208,6 +209,30 @@ class ResguardosView(generics.GenericAPIView):
         return respuesta
 
 
+class ResguardosArchivoView(APIView):
+    """Control por nota en Excel o PDF, con los mismos filtros que la pantalla y sin paginar."""
+
+    permission_classes = [AreaInventarioOCartera]
+
+    def get(self, request, formato):
+        params = request.query_params
+        cliente = params.get('cliente')
+        nombre_cliente = Cliente.objects.filter(pk=cliente).values_list('nombre', flat=True).first() if cliente and cliente.isdigit() else None
+        filas = resguardos_reporte.filas_control(params)
+        filtros = resguardos_reporte.descripcion_filtros(params, nombre_cliente)
+        nombre = f'resguardos-{timezone.localdate():%Y-%m-%d}'
+        if formato == 'pdf':
+            respuesta = HttpResponse(resguardos_reporte.construir_pdf(filas, filtros).getvalue(), content_type='application/pdf')
+            respuesta['Content-Disposition'] = f'attachment; filename="{nombre}.pdf"'
+        else:
+            respuesta = HttpResponse(
+                resguardos_reporte.construir_excel(filas, filtros).getvalue(),
+                content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            )
+            respuesta['Content-Disposition'] = f'attachment; filename="{nombre}.xlsx"'
+        return respuesta
+
+
 class RetirosView(APIView):
     permission_classes = [AreaInventarioOCartera]
 
@@ -223,6 +248,34 @@ class RetirosView(APIView):
 
 class RetiroDetalleView(APIView):
     permission_classes = [AreaInventarioOCartera]
+
+    def put(self, request, pk):
+        """
+        Corrige un retiro (mismo cuerpo que al registrarlo) sin cancelarlo.
+        Se valida como si el retiro no existiera: lo que tomaba vuelve al
+        resguardo y a los lotes; si la corrección no es válida, nada cambia.
+        """
+        with transaction.atomic():
+            retiro = get_object_or_404(Salida.objects.select_for_update(), pk=pk, folio_retiro__isnull=False)
+            if retiro.entrega_ligada:
+                return Response(
+                    {'detail': 'Es una entrega ligada desde Salidas: corrígela allá o cancela el retiro.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            venta = venta_de(retiro)
+            if str(request.data.get('venta')) != str(venta.id):
+                transaction.set_rollback(True)
+                return Response({'venta': 'Un retiro no se puede pasar a otra venta.'}, status=status.HTTP_400_BAD_REQUEST)
+            quitar_lineas(retiro)
+            serializer = RetiroResguardoSerializer(data=request.data)
+            if not serializer.is_valid():
+                transaction.set_rollback(True)
+                return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            editar_retiro(retiro, serializer.validated_data, request.user)
+        retiro = Salida.objects.prefetch_related(
+            'detalles__producto', 'detalles__entrada_detalle__proveedor_origen', 'detalles__camara',
+        ).select_related('creado_por').get(pk=retiro.pk)
+        return Response(serializar_retiro(retiro))
 
     def delete(self, request, pk):
         retiro = get_object_or_404(Salida, pk=pk, folio_retiro__isnull=False)
@@ -251,7 +304,13 @@ class LotesParaRetiroView(APIView):
         productos = [p for p in request.query_params.getlist('producto') if p.isdigit()]
         if not productos:
             return Response([])
-        lotes = obtener_lotes_filtrados({}).filter(producto_id__in=productos)
+        # ?retiro=<id>: al corregir un retiro también se ven los lotes que él
+        # mismo dejó en cero (como ?salida= en Existencias).
+        retiro = request.query_params.get('retiro')
+        ids_extra = None
+        if retiro and retiro.isdigit():
+            ids_extra = list(SalidaDetalle.objects.filter(salida_id=retiro).values_list('entrada_detalle_id', flat=True))
+        lotes = obtener_lotes_filtrados({}, ids_extra=ids_extra).filter(producto_id__in=productos)
         return Response([serializar_lote(lote) for lote in lotes])
 
 

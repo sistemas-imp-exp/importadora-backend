@@ -701,6 +701,31 @@ class SalidaSerializer(serializers.ModelSerializer):
         item['camara'] = lote.camara if lote else None
 
 
+PREFIJO_FOLIO_TRASLADO = 'MOV-'
+
+
+def folio_interno_traslado():
+    """Folio interno de un traslado sin número de salida (el folio es único)."""
+    return f"{PREFIJO_FOLIO_TRASLADO}{uuid4().hex[:8].upper()}"
+
+
+def folio_visible_traslado(folio):
+    return '' if not folio or folio.startswith(PREFIJO_FOLIO_TRASLADO) else folio
+
+
+def validar_folio_traslado(folio, excluir_salida_id=None):
+    """El folio de salida es único entre las salidas normales (ver Salida.Meta)."""
+    if not folio:
+        return
+    if folio.startswith(PREFIJO_FOLIO_TRASLADO):
+        raise serializers.ValidationError(f'El folio no puede empezar con {PREFIJO_FOLIO_TRASLADO} (es interno).')
+    existentes = Salida.objects.filter(folio_de_salida=folio, folio_retiro__isnull=True)
+    if excluir_salida_id:
+        existentes = existentes.exclude(id=excluir_salida_id)
+    if existentes.exists():
+        raise serializers.ValidationError(f'Ya existe una salida con el folio {folio}.')
+
+
 class MovimientoCamaraSerializer(serializers.ModelSerializer):
     creado_por = UsuarioCreadorSerializer(read_only=True)
     # Descripción del lote movido, publicada en el propio movimiento: la tabla la
@@ -723,6 +748,9 @@ class MovimientoCamaraSerializer(serializers.ModelSerializer):
     # salidas y traslados posteriores).
     cajas_disponibles_destino = serializers.SerializerMethodField()
     kilos_disponibles_destino = serializers.SerializerMethodField()
+    # Número de salida del papel de la cámara; vacío si no se capturó (los
+    # traslados viejos llevan un folio interno MOV-…, que no se muestra).
+    folio_salida = serializers.SerializerMethodField()
 
     class Meta:
         model = MovimientoCamara
@@ -731,8 +759,11 @@ class MovimientoCamaraSerializer(serializers.ModelSerializer):
             'camara_origen', 'camara_destino', 'fecha', 'cajas', 'creado_por', 'lote_origen',
             'recibo_origen', 'recibo_destino', 'recibo_destino_propio',
             'kilos', 'proveedor', 'factura', 'empresa', 'fecha_caducidad',
-            'cajas_disponibles_destino', 'kilos_disponibles_destino',
+            'cajas_disponibles_destino', 'kilos_disponibles_destino', 'folio_salida',
         ]
+
+    def get_folio_salida(self, obj) -> str:
+        return folio_visible_traslado(obj.salida_detalle.salida.folio_de_salida)
 
     def get_lote_origen(self, obj) -> str:
         lote = obj.entrada_detalle_origen
@@ -790,9 +821,17 @@ class MovimientoCamaraCrearSerializer(serializers.Serializer):
     # traslado. Opcional: sin él la mercancía conserva el recibo de origen y se
     # puede capturar después (movimientos-camara/<id>/recibo/).
     recibo_destino = serializers.CharField(required=False, allow_blank=True, max_length=30)
+    # Número de salida del papel de la cámara de origen. Opcional; se puede
+    # capturar después (movimientos-camara/<id>/folio/).
+    folio_salida = serializers.CharField(required=False, allow_blank=True, max_length=30)
 
     def validate_recibo_destino(self, value):
         return value.strip().upper()
+
+    def validate_folio_salida(self, value):
+        folio = value.strip().upper()
+        validar_folio_traslado(folio)
+        return folio
 
     def validate(self, data):
         origen = data['entrada_detalle_origen']
@@ -829,7 +868,7 @@ class MovimientoCamaraCrearSerializer(serializers.Serializer):
 
         with transaction.atomic():
             salida = Salida.objects.create(
-                folio_de_salida=f"MOV-{uuid4().hex[:8].upper()}",
+                folio_de_salida=validated_data.get('folio_salida') or folio_interno_traslado(),
                 cliente=None,
                 fecha=fecha,
                 notas="Movimiento entre cámaras",

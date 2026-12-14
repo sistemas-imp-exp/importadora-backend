@@ -111,12 +111,16 @@ class PagoCliente(MovimientoCarteraBase):
     EFECTIVO_TESORERIA = 'A'
     EFECTIVO_SUCURSAL = 'AA'
     DESCUENTO_NOMINA = 'N'
+    # Depositó a una cuenta distinta de la habitual: baja el saldo como
+    # cualquier pago, pero en los reportes de pagos va en su propia sección.
+    OTRA_CUENTA = 'O'
     TIPO_CHOICES = (
         (TRANSFERENCIA, 'Transferencia'),
         (EFECTIVO, 'Efectivo'),
         (EFECTIVO_TESORERIA, 'Efectivo a Tesorería'),
         (EFECTIVO_SUCURSAL, 'Efectivo Arriaga / Mapastepec'),
         (DESCUENTO_NOMINA, 'Descuento de nómina'),
+        (OTRA_CUENTA, 'Depósito a otra cuenta'),
     )
 
     cliente = models.ForeignKey(Cliente, on_delete=models.PROTECT, related_name='+', null=True, blank=True)

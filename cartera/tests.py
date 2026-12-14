@@ -643,6 +643,19 @@ class DatosClienteYArchivosTests(BaseCartera):
         self.assertEqual(libro.sheetnames, ["Pagos de clientes"])
         self.assertEqual(self.client.get("/api/cartera/pagos/pdf/", {"por_identificar": "false"}).status_code, 200)
 
+    def test_deposito_a_otra_cuenta_baja_saldo_y_va_aparte_en_excel(self):
+        antes = self._saldo(self.imp)
+        self._pago("300")
+        self._pago("1000", tipo="O")
+        libro = load_workbook(BytesIO(self.client.get("/api/cartera/pagos/excel/").content))
+        self.assertEqual(libro.sheetnames, ["Pagos de clientes", "Depósitos a otra cuenta"])
+        montos = [f[4] for f in libro["Depósitos a otra cuenta"].iter_rows(min_row=2, values_only=True) if f[3] == "Depósito a otra cuenta"]
+        self.assertEqual(montos, [1000])
+        principales = [f[3] for f in libro["Pagos de clientes"].iter_rows(min_row=2, values_only=True) if f[1] and f[3]]
+        self.assertNotIn("Depósito a otra cuenta", principales)
+        self.assertEqual(self.client.get("/api/cartera/pagos/pdf/").status_code, 200)
+        self.assertEqual(self._saldo(self.imp), antes - Decimal("1300"))
+
 
 class ControlMensualTests(BaseCartera):
     """Control del mes por empresa (hojas "<EMPRESA> <MES> <AÑO>" de CARTERA.xlsx), con fechas fijas."""

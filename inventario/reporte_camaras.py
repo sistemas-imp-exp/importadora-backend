@@ -40,11 +40,19 @@ BLOQUES = [
 ]
 # Valor del filtro ?presentacion= para los productos sin presentación.
 SIN_PRESENTACION = "sin"
-# Resumen de las cámaras de México (?camara=mexico): el mismo formato, con
-# todas ellas sumadas como si fueran una sola cámara.
+# Resúmenes (?camara=<clave>): el mismo formato, con varias cámaras sumadas
+# como si fueran una sola. Lista de nombres None = todas las cámaras.
 RESUMEN_MEXICO = "mexico"
 CAMARAS_MEXICO = ["FRIGARSA", "NAVECAP", "BASAL 4", "BASAL 7", "MEXIDELI", "ARCOSA"]
 NOMBRE_RESUMEN_MEXICO = "CÁMARAS DE MÉXICO"
+RESUMEN_REMAINS = "remains"
+CAMARAS_REMAINS = ["REMAINS3", "REMAINS5", "REMAINS8"]
+RESUMEN_GENERAL = "general"
+RESUMENES = {
+    RESUMEN_MEXICO: (NOMBRE_RESUMEN_MEXICO, CAMARAS_MEXICO),
+    RESUMEN_REMAINS: ("CÁMARAS REMAINS (3, 5 Y 8)", CAMARAS_REMAINS),
+    RESUMEN_GENERAL: ("TODAS LAS CÁMARAS", None),
+}
 COLUMNAS = ["TALLA", "TIPO", "PROVEEDOR", "PESO MASTER", "MASTER", "KILOGRAMOS", "TOTAL TIPO", "EXISTENCIA"]
 
 
@@ -73,8 +81,10 @@ def lotes_con_existencia(fecha, camara_id=None, empresa_id=None, filtros=None):
         .annotate(kilos_a_fecha=F("total_kilos") - F("kilos_salidos"))
         .filter(kilos_a_fecha__gt=0)
     )
-    if camara_id == RESUMEN_MEXICO:
-        lotes = lotes.filter(camara__nombre__in=CAMARAS_MEXICO)
+    if camara_id in RESUMENES:
+        nombres = RESUMENES[camara_id][1]
+        if nombres is not None:
+            lotes = lotes.filter(camara__nombre__in=nombres)
     elif camara_id:
         lotes = lotes.filter(camara_id=camara_id)
     if empresa_id:
@@ -107,10 +117,10 @@ def construir_reporte(fecha, camara_id=None, empresa_id=None, filtros=None):
     arbol = defaultdict(lambda: defaultdict(lambda: defaultdict(lambda: defaultdict(
         lambda: defaultdict(lambda: [0, CERO])))))
     camaras = {}
-    resumen = camara_id == RESUMEN_MEXICO
+    resumen = RESUMENES.get(camara_id)
     for lote in lotes_con_existencia(fecha, camara_id, empresa_id, filtros):
-        clave = RESUMEN_MEXICO if resumen else lote.camara_id
-        camaras[clave] = NOMBRE_RESUMEN_MEXICO if resumen else lote.camara.nombre
+        clave = camara_id if resumen else lote.camara_id
+        camaras[clave] = resumen[0] if resumen else lote.camara.nombre
         proveedor = lote.proveedor_origen.nombre if lote.proveedor_origen_id else "—"
         celda = arbol[clave][lote.producto.presentacion][lote.producto.talla][lote.producto.tipo][
             (proveedor, lote.peso_por_caja)

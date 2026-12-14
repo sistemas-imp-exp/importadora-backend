@@ -15,6 +15,7 @@ from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, 
 
 from inventario.formatos import FORMATO_KG, FORMATO_PRECIO_KG, kg, precio_kg
 from .antiguedad import partes_aplicadas, texto_aplicacion
+from .models import PagoCliente
 from treasury.reportes import (
     COLOR_ENCABEZADO,
     COLOR_ENCABEZADO_RL,
@@ -400,11 +401,19 @@ def _tabla_pagos(pagos, texto_vacio):
     return tabla
 
 
+def _separar_otra_cuenta(pagos):
+    """Los depósitos a otra cuenta van en su propia sección/hoja (pedido del área)."""
+    otra_cuenta = [p for p in pagos if p.tipo == PagoCliente.OTRA_CUENTA]
+    return [p for p in pagos if p.tipo != PagoCliente.OTRA_CUENTA], otra_cuenta
+
+
 def construir_pdf_pagos(pagos, filtros, por_identificar=None):
     """
     Los pagos de la pantalla con sus filtros. `por_identificar`: depósitos aún
-    sin cliente, en su propia sección (no entran al total de los pagos).
+    sin cliente, en su propia sección (no entran al total de los pagos). Los
+    depósitos a otra cuenta también van aparte (estos sí bajan saldo).
     """
+    pagos, otra_cuenta = _separar_otra_cuenta(pagos)
     buffer = BytesIO()
     documento = _documento(buffer, 'Pagos de clientes', horizontal=True)
     estilos = _estilos()
@@ -418,6 +427,14 @@ def construir_pdf_pagos(pagos, filtros, por_identificar=None):
         Spacer(1, 0.4 * cm),
         _tabla_pagos(pagos, 'Sin pagos con estos filtros.'),
     ]
+    if otra_cuenta:
+        elementos += [
+            Paragraph('Depósitos a otra cuenta', seccion),
+            Paragraph('Pagos depositados a otra cuenta: bajan el saldo del cliente igual que los demás.',
+                      estilos['subtitulo']),
+            Spacer(1, 0.15 * cm),
+            _tabla_pagos(otra_cuenta, ''),
+        ]
     if por_identificar is not None:
         elementos += [
             Paragraph('Depósitos por identificar', seccion),
@@ -470,7 +487,11 @@ def construir_excel_pagos(pagos, filtros, por_identificar=None):
     wb = Workbook()
     ws = wb.active
     ws.title = 'Pagos de clientes'
+    pagos, otra_cuenta = _separar_otra_cuenta(pagos)
     _hoja_pagos(ws, pagos, filtros)
+    if otra_cuenta:
+        _hoja_pagos(wb.create_sheet('Depósitos a otra cuenta'), otra_cuenta,
+                    ['Pagos depositados a otra cuenta (bajan el saldo del cliente igual que los demás).'])
     if por_identificar is not None:
         _hoja_pagos(wb.create_sheet('Por identificar'), por_identificar,
                     ['Depósitos por identificar pendientes a la fecha (no bajan ningún saldo).'])
