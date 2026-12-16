@@ -5,6 +5,8 @@ AREA_INVENTARIO = "INV"
 AREA_CARTERA = "CAR"
 AREA_GANADO = "GAN"
 AREA_ADMIN = "ADMIN"
+# No es un módulo: autoriza a corregir entradas que ya tienen salidas (junto con INV).
+AREA_SUPERVISOR_INVENTARIO = "INVSUP"
 
 
 def tiene_area(user, codigo, escritura=False):

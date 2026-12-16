@@ -543,6 +543,34 @@ class MovimientoCamara(models.Model):
         return f"{self.camara_origen} -> {self.camara_destino} ({self.fecha})"
 
 
+class CorreccionEntrada(models.Model):
+    """
+    Corrección completa de una entrada que ya tenía salidas (página "Corregir
+    entrada", ver `inventario/correccion_entradas.py`): la entrada, sus salidas y
+    traslados se corrigen juntos en una sola transacción. Agrupa las filas de
+    bitácora (`EdicionEntrada.correccion`) para leerla como un solo evento.
+    """
+    entrada = models.ForeignKey(
+        Entrada, on_delete=models.SET_NULL, related_name='correcciones', null=True, blank=True
+    )
+    entrada_referencia = models.CharField(max_length=200)
+    motivo = models.CharField(max_length=200)
+    # Lo que mostró el paso 3 (resumen) y se confirmó, tal cual.
+    resumen = models.JSONField(default=dict)
+    usuario = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='correcciones_entrada', null=True, blank=True,
+    )
+    fecha = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-fecha']
+        verbose_name = 'Corrección de entrada'
+        verbose_name_plural = 'Correcciones de entradas'
+
+    def __str__(self):
+        return f"Corrección {self.id} de {self.entrada_referencia}"
+
+
 class EdicionEntrada(models.Model):
     """
     Bitácora de ediciones hechas a una entrada por la vía restringida de
@@ -574,6 +602,10 @@ class EdicionEntrada(models.Model):
     valor_anterior = models.TextField(blank=True)
     valor_nuevo = models.TextField(blank=True)
     motivo = models.CharField(max_length=200)
+    # La corrección completa (entrada + salidas) a la que pertenece esta fila, si aplica.
+    correccion = models.ForeignKey(
+        CorreccionEntrada, on_delete=models.SET_NULL, related_name='ediciones', null=True, blank=True,
+    )
     editado_por = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,

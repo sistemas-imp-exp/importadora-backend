@@ -184,6 +184,40 @@ class EntradaViewSet(viewsets.ModelViewSet):
             return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(self.get_serializer(self.get_object()).data)
 
+    @action(detail=True, methods=['get', 'post'])
+    def correccion(self, request, pk=None):
+        """
+        Corrección completa de una entrada con salidas (ver inventario/correccion_entradas.py).
+        GET: la entrada, las salidas/retiros/traslados de sus líneas y la `version`.
+        POST: {version, motivo, fecha, empresa_id, es_internacional, detalles: [...],
+               salidas: [{id, accion: "editar", lote: {linea: i} | {id: n}, cajas, total_kilos}
+                         | {id, accion: "eliminar"}],
+               confirmar: false → vista previa (no guarda) | true → guarda}.
+        """
+        from .correccion_entradas import ConflictoVersion, corregir, estado, puede_corregir, validar_datos_basicos
+
+        entrada = self.get_object()
+        try:
+            if request.method == 'GET':
+                datos = estado(entrada.id)
+                datos['puede_corregir'] = puede_corregir(request.user)
+                return Response(datos)
+            if not puede_corregir(request.user):
+                return Response(
+                    {'detail': 'Solo un supervisor de Inventario puede corregir una entrada con salidas.'},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            validar_datos_basicos(request.data)
+            resumen = corregir(
+                entrada.id, request.data, request.user, confirmar=bool(request.data.get('confirmar')),
+                contexto={'request': request},
+            )
+            return Response(resumen)
+        except ConflictoVersion as e:
+            return Response({'detail': str(e), 'code': 'version'}, status=status.HTTP_409_CONFLICT)
+        except (EdicionInvalida, ValueError) as e:
+            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     @action(detail=False, methods=['get'])
     def excel(self, request):
         """La tabla de Entradas en Excel, con los mismos filtros y sin paginar."""

@@ -267,8 +267,10 @@ class EntradaSerializer(serializers.ModelSerializer):
         # editarla por esta vía permitiría dejar cajas/kilos disponibles en
         # negativo o mover mercancía de cámara sin MovimientoCamara. Las
         # correcciones que no tocan esa contabilidad van por la vía auditada de
-        # superusuario (ver inventario/auditoria.py).
-        if self.instance and entrada_tiene_salidas(self.instance):
+        # superusuario (ver inventario/auditoria.py). La corrección completa
+        # (inventario/correccion_entradas.py) usa este serializer solo para
+        # validar las líneas y corrige las salidas junto con la entrada.
+        if self.instance and not self.context.get('correccion') and entrada_tiene_salidas(self.instance):
             raise serializers.ValidationError({
                 'detalles': (
                     'Esta entrada ya tiene salidas o movimientos entre cámaras registrados, '
