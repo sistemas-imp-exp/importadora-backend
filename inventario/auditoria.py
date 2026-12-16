@@ -75,6 +75,10 @@ ETIQUETAS_BITACORA = {
     'linea_agregada': 'Línea agregada',
     'linea_eliminada': 'Línea eliminada',
     'entrada_eliminada': 'Entrada eliminada',
+    # Corrección completa de una entrada con salidas (inventario/correccion_entradas.py).
+    'salida_corregida': 'Salida corregida',
+    'salida_eliminada': 'Salida eliminada',
+    'llegada_actualizada': 'Lote trasladado actualizado',
 }
 
 MOTIVO_INVENTARIO = 'Edición desde el módulo de Inventario'
@@ -239,7 +243,7 @@ def tomar_snapshot(entrada: Entrada) -> dict:
     }
 
 
-def registrar_cambios(entrada: Entrada, snapshot: dict, usuario, motivo: str = MOTIVO_INVENTARIO) -> list:
+def registrar_cambios(entrada: Entrada, snapshot: dict, usuario, motivo: str = MOTIVO_INVENTARIO, correccion=None) -> list:
     """
     Compara el estado actual de la entrada contra `snapshot` y deja una fila de
     bitácora por cada campo cambiado, más una por línea agregada o eliminada.
@@ -256,7 +260,7 @@ def registrar_cambios(entrada: Entrada, snapshot: dict, usuario, motivo: str = M
                 entrada=entrada, entrada_detalle=None,
                 entrada_referencia=referencia, linea_referencia='', campo=campo,
                 valor_anterior=anterior, valor_nuevo=actual,
-                motivo=motivo, editado_por=usuario,
+                motivo=motivo, editado_por=usuario, correccion=correccion,
             ))
 
     lineas_actuales = {d.id: d for d in entrada.detalles.select_related('producto', 'camara', 'proveedor_origen')}
@@ -270,7 +274,7 @@ def registrar_cambios(entrada: Entrada, snapshot: dict, usuario, motivo: str = M
                 entrada_referencia=referencia, linea_referencia=valores['__descripcion'],
                 campo='linea_eliminada',
                 valor_anterior=valores['__descripcion'], valor_nuevo='',
-                motivo=motivo, editado_por=usuario,
+                motivo=motivo, editado_por=usuario, correccion=correccion,
             ))
 
     for detalle_id, detalle in lineas_actuales.items():
@@ -281,7 +285,7 @@ def registrar_cambios(entrada: Entrada, snapshot: dict, usuario, motivo: str = M
                 entrada_referencia=referencia, linea_referencia=_descripcion_linea(detalle),
                 campo='linea_agregada',
                 valor_anterior='', valor_nuevo=_descripcion_linea(detalle),
-                motivo=motivo, editado_por=usuario,
+                motivo=motivo, editado_por=usuario, correccion=correccion,
             ))
             continue
 
@@ -294,7 +298,7 @@ def registrar_cambios(entrada: Entrada, snapshot: dict, usuario, motivo: str = M
                     entrada_referencia=referencia, linea_referencia=_descripcion_linea(detalle),
                     campo=campo,
                     valor_anterior=anterior, valor_nuevo=actual,
-                    motivo=motivo, editado_por=usuario,
+                    motivo=motivo, editado_por=usuario, correccion=correccion,
                 ))
 
     if registros:
